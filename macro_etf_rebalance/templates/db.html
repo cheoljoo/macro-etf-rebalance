@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>저장된 DB 보기 · macro-etf-rebalance</title>
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<style>/*STYLE*/</style>
+</head>
+<body><main>
+<nav><a href="index.html">백테스트 결과</a><a href="db.html"><b>저장된 DB 보기</b></a></nav>
+<h1>저장된 DB 보기</h1>
+<p class="note">프로젝트 DB(<code id="file"></code>)의 모든 표입니다. 표와 열의 설명은 DB 안의 <code>table_description</code>, <code>column_description</code> 표에서 읽은 것입니다. 왼쪽에서 표를 고르고, 검색어로 행을 거르고, 열 제목을 눌러 정렬하세요.</p>
+<div class="cols">
+  <section class="list" id="list"></section>
+  <div>
+    <section><h2 id="name"></h2><p class="note" id="description"></p><h3>열 설명</h3><div class="scroll"><table id="columns"></table></div></section>
+    <section>
+      <h2>자료</h2>
+      <p><input id="search" placeholder="검색 (공백으로 여러 낱말)" size="30"> <button id="prev">이전</button> <button id="next">다음</button> <button id="csv">CSV 내려받기</button> <span class="note" id="count"></span></p>
+      <div class="scroll"><table id="rows"></table></div>
+    </section>
+  </div>
+</div>
+</main>
+<script>
+const D = /*DATA*/null;
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const SIZE = 100;
+let current = D.tables[0], page = 0, sort = null;
+
+function filtered() {
+  const words = $("search").value.toLowerCase().split(/\s+/).filter(Boolean);
+  let rows = words.length ? current.rows.filter(r => { const text = r.join(" ").toLowerCase(); return words.every(w => text.includes(w)); }) : [...current.rows];
+  if (sort) rows.sort((a, b) => { const x = a[sort.column], y = b[sort.column]; return sort.direction * (x == null ? -1 : y == null ? 1 : typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y))); });
+  return rows;
+}
+
+function cell(value) {
+  if (typeof value === "number") return `<td class="num">${Number.isInteger(value) ? value : +value.toFixed(4)}</td>`;
+  const text = esc(value);
+  return /^https:\/\//.test(value) ? `<td><a href="${text}" target="_blank" rel="noopener">${text}</a></td>` : `<td>${text}</td>`;
+}
+
+function drawRows() {
+  const rows = filtered(), pages = Math.max(1, Math.ceil(rows.length / SIZE));
+  page = Math.min(Math.max(page, 0), pages - 1);
+  $("count").textContent = `${rows.length.toLocaleString()}행 / 전체 ${current.rows.length.toLocaleString()}행 · ${page + 1}/${pages}쪽`;
+  $("rows").innerHTML = "<thead><tr>" + current.columns.map((c, i) => `<th data-i="${i}" title="${esc(c.description)}" style="cursor:pointer">${esc(c.name)}${sort?.column === i ? (sort.direction > 0 ? " ▲" : " ▼") : ""}</th>`).join("") + "</tr></thead><tbody>" + rows.slice(page * SIZE, (page + 1) * SIZE).map(r => "<tr>" + r.map(cell).join("") + "</tr>").join("") + "</tbody>";
+  $("rows").querySelectorAll("th").forEach(th => th.onclick = () => { const i = +th.dataset.i; sort = {column: i, direction: sort?.column === i ? -sort.direction : 1}; page = 0; drawRows(); });
+}
+
+function show(name) {
+  current = D.tables.find(t => t.name === name) || D.tables[0]; page = 0; sort = null; $("search").value = "";
+  $("name").textContent = current.name; $("description").textContent = current.description;
+  $("columns").innerHTML = "<thead><tr><th>열</th><th>단위</th><th>설명</th></tr></thead><tbody>" + current.columns.map(c => `<tr><td><code>${esc(c.name)}</code></td><td>${esc(c.unit)}</td><td>${esc(c.description)}</td></tr>`).join("") + "</tbody>";
+  $("list").innerHTML = D.tables.map(t => `<button type="button" data-name="${t.name}" aria-pressed="${t === current}" title="${esc(t.description)}">${t.name} <span class="note">(${t.rows.length.toLocaleString()})</span></button>`).join("");
+  $("list").querySelectorAll("button").forEach(b => b.onclick = () => { location.hash = b.dataset.name; });
+  drawRows();
+}
+
+$("file").textContent = "data/" + D.file;
+$("search").oninput = () => { page = 0; drawRows(); };
+$("prev").onclick = () => { page--; drawRows(); };
+$("next").onclick = () => { page++; drawRows(); };
+$("csv").onclick = () => {
+  const quote = v => /[",\n]/.test(String(v ?? "")) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v ?? "");
+  const text = [current.columns.map(c => c.name), ...filtered()].map(r => r.map(quote).join(",")).join("\n");
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob(["\ufeff" + text], {type: "text/csv"})); link.download = current.name + ".csv"; link.click();
+};
+addEventListener("hashchange", () => show(location.hash.slice(1)));
+show(location.hash.slice(1));
+</script>
+</body>
+</html>

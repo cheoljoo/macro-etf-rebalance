@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>매크로 ETF 자산배분 백테스트</title>
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<style>/*STYLE*/</style>
+</head>
+<body><main>
+<nav><a href="index.html"><b>백테스트 결과</b></a><a href="db.html">저장된 DB 보기</a></nav>
+<h1>매크로 ETF 자산배분 · 리밸런싱 주기 백테스트</h1>
+<p class="note" id="summary"></p>
+<section><h2>읽기 전에: 한계</h2><ul id="limits"></ul></section>
+
+<section><h2>지금 시점의 목표 비중</h2><p class="note" id="nowNote"></p><div class="scroll"><table id="now"></table></div></section>
+
+<section class="controls">
+  <label>비교 방식 <select id="mode"><option value="byStrategy">한 전략의 리밸런싱 주기 비교</option><option value="byFrequency">한 주기에서 전략 비교</option></select></label>
+  <label id="pickLabel"></label><select id="pick" aria-labelledby="pickLabel"></select>
+  <span class="note" style="margin:0">아래 모든 그래프·표에 적용</span>
+</section>
+<section><h2 id="pickTitle"></h2><p class="note" id="pickNote"></p></section>
+
+<section>
+  <h2>자산 곡선</h2>
+  <p class="note">처음에 넣은 돈이 월말마다 얼마가 되었는지 보여줍니다(배당 재투자, 거래비용 차감, USD). <b>범례를 누르면 그 선이 굵어지고</b> 나머지는 흐려집니다. 다시 누르면 해제되며 여러 개를 함께 고를 수 있습니다. 로그 눈금에서는 같은 높이 차이가 같은 비율의 변화입니다.</p>
+  <label><input type="checkbox" id="log" checked> 로그 눈금</label>
+  <div class="legend"></div><div class="chart" id="equity"></div>
+</section>
+<section>
+  <h2>낙폭 (Drawdown)</h2>
+  <p class="note">직전 최고 금액에서 얼마나 내려와 있는지입니다. 0%는 신고점이고, 골이 깊을수록 손실이 크고 폭이 넓을수록 회복이 오래 걸렸습니다.</p>
+  <div class="legend"></div><div class="chart" id="drawdown"></div>
+</section>
+<section>
+  <h2>성과 지표</h2>
+  <p class="note">밑줄 친 굵은 값은 지금 비교하는 항목 중 가장 좋은 값입니다(점선 기준선 열은 제외. 회전율·비용처럼 작을수록 좋은 지표는 최솟값). 지표 이름에 마우스를 올리면 설명이 나오며, 아래에 전체 설명이 있습니다.</p>
+  <div class="scroll"><table id="metrics"></table></div>
+  <details><summary>지표 설명과 계산식 (DB의 metric 표)</summary><div class="scroll"><table id="glossary"></table></div></details>
+</section>
+<section>
+  <h2>전략 x 주기 전체 비교</h2>
+  <p class="note">고른 지표 하나를 모든 조합에 대해 보여줍니다. 각 전략(가로줄)에서 가장 좋은 주기에 밑줄을 칩니다.</p>
+  <label>지표 <select id="gridMetric"></select></label><p class="note" id="gridNote"></p>
+  <div class="scroll"><table id="grid"></table></div>
+</section>
+<section>
+  <h2>시작월 민감도</h2>
+  <p class="note" id="sensNote"></p>
+  <div class="chart" id="sens"></div><div class="scroll"><table id="sensTable"></table></div>
+</section>
+<section><h2>연도별 수익률</h2><p class="note">달력 연도별 수익률(%)입니다. * 표시는 12개월이 다 차지 않은 해입니다.</p><div class="scroll"><table id="yearly"></table></div></section>
+<section>
+  <h2>매크로 국면 판정</h2>
+  <p class="note" id="regimeNote"></p>
+  <div class="legend" id="regimeLegend"></div><div class="chart" id="strip"></div>
+  <div class="chart" id="macro"></div>
+  <div class="scroll"><table id="regimes"></table></div>
+</section>
+<section>
+  <h2>전략 규칙과 ETF</h2>
+  <p class="note">각 전략의 규칙, 참고한 공개 프로젝트, 목표 비중입니다. 참고 프로젝트의 코드는 실행하거나 가져오지 않았고 이 프로젝트에서 따로 구현했습니다.</p>
+  <div class="scroll"><table id="strategies"></table></div>
+  <h3>투자 대상 ETF</h3><div class="scroll"><table id="assets"></table></div>
+</section>
+<section>
+  <h2>리밸런싱 기록</h2>
+  <p class="note">언제 얼마나 바꿨는지입니다. 회전율은 바꾼 비중(편도)이며, 비중 열은 실행 직후의 목표입니다.</p>
+  <label>조합 <select id="logPick"></select></label><div class="scroll"><table id="trades"></table></div>
+</section>
+</main>
+<script>
+const D = /*DATA*/null;
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const by = (list, key) => Object.fromEntries(list.map(r => [r[key], r]));
+const S = by(D.strategy, "strategy"), F = by(D.frequency, "frequency"), M = by(D.metric, "metric"), G = by(D.regime, "regime");
+const V = {}; D.metric_value.forEach(r => V[[r.strategy, r.frequency, r.metric].join("|")] = r.value);
+const BENCH = D.meta.benchmark, months = D.months;
+const fmt = (v, unit) => v == null ? "-" : unit === "USD" ? Math.round(v).toLocaleString() : unit === "개월" || unit === "회" ? v.toFixed(0) : unit === "%" ? v.toFixed(1) + "%" : v.toFixed(2);
+const pct = w => (w * 100).toFixed(1).replace(/\.0$/, "") + "%";
+const table = (id, head, body) => $(id).innerHTML = "<thead><tr>" + head.map(h => `<th class="${h[1] || ""}" title="${esc(h[2] || "")}">${esc(h[0])}</th>`).join("") + "</tr></thead><tbody>" + body.join("") + "</tbody>";
+const td = (v, cls = "") => `<td class="${cls}">${v}</td>`;
+const bestOf = (values, better) => { const found = values.filter(v => v != null); return better == null || found.length < 2 ? null : (better ? Math.max : Math.min)(...found); };
+const selected = new Set();
+
+function series() {
+  const mode = $("mode").value, pick = $("pick").value;
+  if (mode === "byStrategy") {
+    const out = D.frequency.map(f => ({id: f.frequency, name: f.name, s: pick, f: f.frequency, color: `var(--s${f.position + 1})`}));
+    if (pick !== BENCH) out.push({id: "bench", name: S[BENCH].name + " · 고수", s: BENCH, f: "hold", color: "var(--bench)", dash: true});
+    return out;
+  }
+  return D.strategy.map(s => s.strategy === BENCH
+    ? {id: s.strategy, name: s.name, s: s.strategy, f: pick, color: "var(--bench)", dash: true}
+    : {id: s.strategy, name: s.name, s: s.strategy, f: pick, color: `var(--s${s.position + 1})`});
+}
+
+function fillPick() {
+  const strategy = $("mode").value === "byStrategy";
+  $("pickLabel").textContent = strategy ? "전략" : "리밸런싱 주기";
+  $("pick").innerHTML = (strategy ? D.strategy : D.frequency).map(r => `<option value="${strategy ? r.strategy : r.frequency}">${esc(r.name)}</option>`).join("");
+  if (!strategy) $("pick").value = "y1";
+  selected.clear();
+}
+
+/* line chart: all lines share one axis; selected legend entries are drawn thick and on top */
+function lineChart(host, lines, labels, o) {
+  const el = $(host), W = Math.max(el.clientWidth, 320), H = o.height || 340, L = 62, R = 14, T = 10, B = 24;
+  const all = lines.flatMap(l => l.data).filter(v => v != null);
+  let lo = Math.min(...all), hi = Math.max(...all);
+  if (o.zero) { lo = Math.min(lo, 0); hi = Math.max(hi, 0); }
+  const t = o.log ? Math.log : v => v;
+  if (!o.log) { const pad = (hi - lo) * .05 || 1; if (!o.zero) { lo -= pad; hi += pad; } else if (lo < 0) lo -= pad; }
+  const x = i => L + (W - L - R) * i / Math.max(labels.length - 1, 1), y = v => T + (H - T - B) * (1 - (t(v) - t(lo)) / (t(hi) - t(lo) || 1));
+  const nice = raw => { const p = 10 ** Math.floor(Math.log10(raw)); return [1, 2, 2.5, 5, 10].map(m => m * p).find(s => s >= raw); };
+  let ticks = [];
+  if (o.log) for (let p = 10 ** Math.floor(Math.log10(lo)); p <= hi; p *= 10) [1, 1.5, 2, 3, 5, 7].forEach(m => { if (m * p >= lo && m * p <= hi) ticks.push(m * p); });
+  else { const step = nice((hi - lo) / 5); for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) ticks.push(v); }
+  let svg = ticks.map(v => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(${v === 0 ? "--axis" : "--grid"})"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${o.tick(v)}</text>`).join("");
+  const everyYears = W < 600 ? 4 : 2;
+  labels.forEach((m, i) => { if (m.endsWith("-01") && +m.slice(0, 4) % everyYears === 0) svg += `<text x="${x(i)}" y="${H - 6}" text-anchor="middle">${m.slice(0, 4)}</text>`; });
+  const order = [...lines].sort((a, b) => selected.has(a.id) - selected.has(b.id));
+  const any = o.select !== false && lines.some(l => selected.has(l.id));
+  svg += order.map(l => {
+    const on = any && selected.has(l.id);
+    const path = l.data.map((v, i) => v == null ? "" : (i && l.data[i - 1] != null ? "L" : "M") + x(i).toFixed(1) + " " + y(v).toFixed(1)).join("");
+    return `<path data-id="${l.id}" d="${path}" fill="none" stroke="${l.color}" stroke-width="${on ? 4.5 : 2}" stroke-opacity="${any && !on ? .3 : 1}" ${l.dash ? 'stroke-dasharray="6 4"' : ""} stroke-linejoin="round"/>`;
+  }).join("");
+  svg += `<line class="cross" y1="${T}" y2="${H - B}" stroke="var(--axis)" visibility="hidden"/><rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="transparent"/>`;
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="${esc(o.label)}">${svg}</svg><div class="tip"></div>`;
+  const rect = el.querySelector("rect"), cross = el.querySelector(".cross"), tip = el.querySelector(".tip");
+  rect.onpointermove = e => {
+    const box = el.querySelector("svg").getBoundingClientRect(), px = (e.clientX - box.left) * W / box.width;
+    const i = Math.max(0, Math.min(labels.length - 1, Math.round((px - L) / (W - L - R) * (labels.length - 1))));
+    cross.setAttribute("x1", x(i)); cross.setAttribute("x2", x(i)); cross.setAttribute("visibility", "visible");
+    tip.innerHTML = `<b>${labels[i]}</b>` + [...lines].sort((a, b) => (b.data[i] ?? -1e18) - (a.data[i] ?? -1e18)).map(l => `<div><span class="key" style="background:${l.color}"></span>${selected.has(l.id) && any ? "<b>" + esc(l.name) + "</b>" : esc(l.name)}<span class="num">${l.data[i] == null ? "-" : o.value(l.data[i])}</span></div>`).join("") + (o.extra ? o.extra(i) : "");
+    tip.style.display = "block";
+    const left = x(i) * box.width / W;
+    tip.style.left = Math.max(0, left > box.width / 2 ? left - tip.offsetWidth - 12 : left + 12) + "px"; tip.style.top = "8px";
+  };
+  rect.onpointerleave = () => { tip.style.display = "none"; cross.setAttribute("visibility", "hidden"); };
+}
+
+function legends(lines) {
+  document.querySelectorAll("#equity, #drawdown").forEach(chart => {
+    const box = chart.previousElementSibling;
+    box.innerHTML = lines.map(l => `<button type="button" data-id="${l.id}" aria-pressed="${selected.has(l.id)}"><span class="key" style="background:${l.dash ? `repeating-linear-gradient(90deg,${l.color} 0 5px,transparent 5px 8px)` : l.color}"></span>${esc(l.name)}</button>`).join("");
+    box.querySelectorAll("button").forEach(b => b.onclick = () => { selected.has(b.dataset.id) ? selected.delete(b.dataset.id) : selected.add(b.dataset.id); draw(); });
+  });
+}
+
+function drawCharts(lines) {
+  const curve = (l, key) => ({...l, data: D.curves[l.s + "|" + l.f][key]});
+  lineChart("equity", lines.map(l => curve(l, "value")), months, {log: $("log").checked, label: "자산 곡선", height: 380, tick: v => "$" + (v >= 1000 ? +(v / 1000).toFixed(1) + "k" : v), value: v => "$" + Math.round(v).toLocaleString()});
+  lineChart("drawdown", lines.map(l => curve(l, "drawdown")), months, {zero: true, label: "낙폭", height: 260, tick: v => v + "%", value: v => v.toFixed(1) + "%"});
+}
+
+function drawMetrics(lines) {
+  const names = D.metric.map(m => m.metric);
+  table("metrics", [["지표"], ...lines.map(l => [l.name, "num"])], names.map(n => {
+    const values = lines.map(l => V[[l.s, l.f, n].join("|")]), best = bestOf(values.filter((_, i) => lines[i].id !== "bench"), M[n].higher_is_better);
+    return `<tr><td title="${esc(M[n].description)}">${esc(M[n].name)}</td>` + values.map((v, i) => td(fmt(v, M[n].unit), "num" + (v != null && v === best && lines[i].id !== "bench" ? " best" : ""))).join("") + "</tr>";
+  }));
+}
+
+function drawGrid() {
+  const m = M[$("gridMetric").value];
+  $("gridNote").textContent = m.description + " — 계산: " + m.formula;
+  table("grid", [["전략"], ...D.frequency.map(f => [f.name, "num", f.description])], D.strategy.map(s => {
+    const values = D.frequency.map(f => V[[s.strategy, f.frequency, m.metric].join("|")]), best = new Set(values).size > 1 ? bestOf(values, m.higher_is_better) : null;
+    return "<tr>" + td(esc(s.name)) + values.map(v => td(fmt(v, m.unit), "num" + (v != null && v === best ? " best" : ""))).join("") + "</tr>";
+  }));
+}
+
+function drawSensitivity() {
+  const lines = series().filter(l => l.id !== "bench");
+  $("sensNote").textContent = `시작월을 ${D.meta.start_month}부터 한 달씩 늦춘 ${D.meta.sensitivity_starts}가지로 바꿔 모두 ${D.meta.end_month}까지 돌렸습니다. 가로선은 CAGR의 최저~최고, 점은 중앙값입니다. 선이 길면 '언제 시작했는가'에 따라 결과가 크게 달라진다는 뜻입니다. '고수 대비 우위'는 같은 시작월에서 고수보다 CAGR이 높았던 비율입니다.`;
+  const el = $("sens"), W = Math.max(el.clientWidth, 320), L = 130, R = 20, row = 30, H = lines.length * row + 26;
+  const get = (l, n) => V[[l.s, l.f, n].join("|")];
+  const lo = Math.floor(Math.min(...lines.map(l => get(l, "sens_cagr_min")))), hi = Math.ceil(Math.max(...lines.map(l => get(l, "sens_cagr_max"))));
+  const x = v => L + (W - L - R) * (v - lo) / (hi - lo || 1);
+  let svg = "";
+  for (let v = lo; v <= hi; v += Math.max(1, Math.ceil((hi - lo) / 8))) svg += `<line x1="${x(v)}" x2="${x(v)}" y1="0" y2="${H - 22}" stroke="var(--grid)"/><text x="${x(v)}" y="${H - 6}" text-anchor="middle">${v}%</text>`;
+  lines.forEach((l, i) => {
+    const y = i * row + row / 2, on = selected.has(l.id), dim = lines.some(k => selected.has(k.id)) && !on;
+    svg += `<g opacity="${dim ? .35 : 1}"><title>${esc(l.name)}: 최저 ${fmt(get(l, "sens_cagr_min"), "%")} / 중앙값 ${fmt(get(l, "sens_cagr_median"), "%")} / 최고 ${fmt(get(l, "sens_cagr_max"), "%")}</title><rect x="0" y="${y - row / 2}" width="${W}" height="${row}" fill="transparent"/><text x="${L - 10}" y="${y + 4}" text-anchor="end">${esc(l.name)}</text><line x1="${x(get(l, "sens_cagr_min"))}" x2="${x(get(l, "sens_cagr_max"))}" y1="${y}" y2="${y}" stroke="${l.color}" stroke-width="${on ? 7 : 3}" stroke-linecap="round"/><circle cx="${x(get(l, "sens_cagr_median"))}" cy="${y}" r="${on ? 8 : 6}" fill="${l.color}" stroke="var(--surface)" stroke-width="2"/></g>`;
+  });
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="시작월별 CAGR 범위">${svg}</svg>`;
+  const names = ["sens_cagr_min", "sens_cagr_median", "sens_cagr_max", "sens_mdd_median", "sens_beats_hold"];
+  table("sensTable", [["항목"], ...names.map(n => [M[n].name, "num", M[n].description])], lines.map(l => `<tr class="${selected.has(l.id) ? "on" : ""}">` + td(esc(l.name)) + names.map(n => td(fmt(get(l, n), M[n].unit), "num")).join("") + "</tr>"));
+}
+
+function drawYearly(lines) {
+  const found = {}; D.yearly_return.forEach(r => found[[r.strategy, r.frequency, r.year].join("|")] = r);
+  const years = [...new Set(D.yearly_return.map(r => r.year))];
+  table("yearly", [["연도"], ...lines.map(l => [l.name, "num"])], years.map(y => {
+    const cells = lines.map(l => found[[l.s, l.f, y].join("|")]);
+    const best = bestOf(cells.filter((_, i) => lines[i].id !== "bench").map(c => c?.return_pct), 1);
+    return "<tr>" + td(y + (cells[0] && cells[0].months < 12 ? "*" : "")) + cells.map((c, i) => td(c ? c.return_pct.toFixed(1) + "%" : "-", "num" + (c && c.return_pct === best && lines[i].id !== "bench" ? " best" : ""))).join("") + "</tr>";
+  }));
+}
+
+const regimeColor = Object.fromEntries(D.regime.map((r, i) => [r.regime, ["var(--s1)", "var(--s2)", "var(--s3)", "var(--s4)"][i]]));
+function drawRegimes() {
+  const rows = D.regime_monthly.filter(r => r.month >= months[0]), last = rows.at(-1);
+  $("regimeNote").textContent = `산업생산(성장)과 소비자물가(물가)의 전년 대비 증가율이 ${D.meta.momentum_months}개월 전보다 높으면 '가속', 아니면 '둔화'로 보고 4국면으로 나눕니다. 발표 지연을 고려해 ${D.meta.publication_lag_months}개월 전 지표를 씁니다. 위 띠는 월별 국면, 아래 선은 판정에 쓴 두 증가율입니다. 띠나 선에 마우스를 올리면 값을 볼 수 있습니다.`;
+  $("regimeLegend").innerHTML = D.regime.map(r => `<span style="display:flex;gap:6px;align-items:center;margin-right:10px"><span class="key" style="height:12px;width:12px;background:${regimeColor[r.regime]}"></span>${esc(r.name)}</span>`).join("")
+    + `<span style="display:flex;gap:6px;align-items:center;margin-left:14px"><span class="key" style="background:var(--s7)"></span>산업생산 전년비</span><span style="display:flex;gap:6px;align-items:center;margin-left:10px"><span class="key" style="background:var(--s6)"></span>소비자물가 전년비</span>`;
+  const el = $("strip"), W = Math.max(el.clientWidth, 320), L = 62, R = 14, w = (W - L - R) / rows.length;
+  el.innerHTML = `<svg viewBox="0 0 ${W} 30" height="30" role="img" aria-label="월별 매크로 국면">` + rows.map((r, i) => `<rect x="${L + i * w}" y="2" width="${w + .5}" height="24" fill="${regimeColor[r.regime]}"><title>${r.month}: ${esc(G[r.regime].name)}</title></rect>`).join("") + "</svg>";
+  lineChart("macro", [{id: "g", name: "산업생산 전년비", color: "var(--s7)", data: rows.map(r => r.indpro_yoy)}, {id: "i", name: "소비자물가 전년비", color: "var(--s6)", data: rows.map(r => r.cpi_yoy)}], rows.map(r => r.month),
+    {zero: true, select: false, label: "산업생산과 소비자물가 전년비", height: 220, tick: v => v + "%", value: v => v.toFixed(1) + "%", extra: i => `<div>국면: ${esc(G[rows[i].regime].name)} (지표 기준월 ${rows[i].data_month})</div>`});
+  const count = k => rows.filter(r => r.regime === k).length;
+  table("regimes", [["국면"], ["설명"], ["해당 개월", "num"], ["비중(%)", "num"]], D.regime.map(r => "<tr" + (r.regime === last.regime ? ' class="on"' : "") + ">" + td(esc(r.name) + (r.regime === last.regime ? " (현재)" : "")) + td(esc(r.description)) + td(count(r.regime), "num") + td((100 * count(r.regime) / rows.length).toFixed(0) + "%", "num") + "</tr>"));
+}
+
+function weightsText(rows) { return rows.filter(r => r.weight > 0.0005).sort((a, b) => b.weight - a.weight).map(r => r.code + " " + pct(r.weight)).join(" · "); }
+
+function drawStatic() {
+  $("summary").textContent = `기간 ${D.meta.start_month} ~ ${D.meta.end_month} (월말 기준 ${months.length - 1}개월) · 초기 ${(+D.meta.initial_value).toLocaleString()} USD · 거래비용 ${(+D.meta.cost_rate_pct).toFixed(2)}% · 자료 수집 ${D.meta.fetched_at} · 백테스트 ${D.meta.backtest_at}` + (D.meta.stale_series !== "없음" ? ` · ⚠ 새로 받지 못한 항목: ${D.meta.stale_series}` : "");
+  $("limits").innerHTML = D.limitation.map(l => `<li>${esc(l.description)}</li>`).join("");
+  const now = D.current_target[0];
+  $("nowNote").textContent = `${now.month} 월말 자료 기준 매크로 국면은 '${G[now.regime].name}'입니다. 오늘 새로 시작하거나 리밸런싱한다면 각 규칙이 가리키는 비중입니다. 투자 권유가 아닙니다.`;
+  table("now", [["전략"], ["목표 비중"]], D.strategy.map(s => "<tr>" + td(esc(s.name)) + td(weightsText(D.current_target.filter(r => r.strategy === s.strategy))) + "</tr>"));
+  table("glossary", [["지표"], ["단위"], ["설명"], ["계산식"]], D.metric.map(m => "<tr>" + td(esc(m.name)) + td(esc(m.unit)) + td(esc(m.description)) + td(esc(m.formula)) + "</tr>"));
+  table("strategies", [["전략"], ["규칙"], ["목표 비중"], ["참고"]], D.strategy.map(s => {
+    const own = D.strategy_weight.filter(r => r.strategy === s.strategy);
+    const text = s.kind === "regime" ? D.regime.map(g => `<b>${esc(g.name)}</b>: ${weightsText(own.filter(r => r.regime === g.regime))}`).join("<br>") : s.kind === "invvol" ? "매번 계산 (위 '지금 시점' 표와 리밸런싱 기록 참조)" : weightsText(own);
+    return "<tr>" + td(esc(s.name)) + td(esc(s.description)) + td(text) + td(esc(s.reference)) + "</tr>";
+  }));
+  table("assets", [["티커"], ["이름"], ["자산군"], ["설명"]], D.asset.map(a => "<tr>" + [a.code, a.name, a.asset_class, a.description].map(v => td(esc(v))).join("") + "</tr>"));
+  $("gridMetric").innerHTML = D.metric.map(m => `<option value="${m.metric}">${esc(m.name)}</option>`).join("");
+  $("logPick").innerHTML = D.strategy.flatMap(s => D.frequency.map(f => `<option value="${s.strategy}|${f.frequency}">${esc(s.name)} · ${esc(f.name)}</option>`)).join("");
+  $("logPick").value = "macro|y1";
+}
+
+function drawTrades() {
+  const [s, f] = $("logPick").value.split("|"), mine = r => r.strategy === s && r.frequency === f;
+  const weights = D.rebalance_weight.filter(mine);
+  table("trades", [["월말"], ["국면"], ["회전율", "num"], ["비용(USD)", "num"], ["실행 직후 목표 비중"]], D.rebalance.filter(mine).map(r => "<tr>" + td(r.month + (r.initial ? " (최초 매수)" : "")) + td(esc(G[r.regime].name)) + td(r.initial ? "-" : r.turnover.toFixed(1) + "%", "num") + td(r.cost.toFixed(2), "num") + td(weightsText(weights.filter(w => w.month === r.month).map(w => ({code: w.code, weight: w.weight_after})))) + "</tr>")
+    .concat(`<tr><td>${D.meta.end_month} 실제 보유</td><td></td><td></td><td></td><td>${weightsText(D.final_weight.filter(mine))}</td></tr>`));
+}
+
+function draw() {
+  const lines = series(), pick = $("pick").value, strategy = $("mode").value === "byStrategy";
+  const item = strategy ? S[pick] : F[pick];
+  $("pickTitle").textContent = item.name + (strategy ? " 전략" : " 주기");
+  $("pickNote").textContent = item.description + (strategy ? "" : " (점선은 같은 주기의 S&P 500)");
+  legends(lines); drawCharts(lines); drawMetrics(lines); drawSensitivity(); drawYearly(lines);
+}
+
+drawStatic();
+$("mode").onchange = () => { fillPick(); draw(); };
+$("pick").onchange = () => { selected.clear(); draw(); };
+$("log").onchange = draw;
+$("gridMetric").onchange = drawGrid;
+$("logPick").onchange = drawTrades;
+fillPick(); $("pick").value = "macro"; draw(); drawGrid(); drawRegimes(); drawTrades();
+let timer; addEventListener("resize", () => { clearTimeout(timer); timer = setTimeout(() => { draw(); drawRegimes(); }, 150); });
+</script>
+</body>
+</html>
